@@ -42,7 +42,11 @@
       "init": {
         "title": "Configure Crestron",
         "data": {
-          "scan_interval": "Scan interval (seconds)"
+          "scan_interval": "Scan interval (seconds)",
+          "stop_lead_time": "Stop lead time (seconds)"
+        },
+        "data_description": {
+          "stop_lead_time": "Raise this if a shade still travels back after a stop. Lower it if a shade runs on for too long before it stops."
         }
       }
     }

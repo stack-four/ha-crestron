@@ -13,9 +13,11 @@ CONF_HOST: Final = "host"
 CONF_PORT: Final = "port"
 CONF_AUTH_TOKEN: Final = "auth_token"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
+CONF_STOP_LEAD_TIME: Final = "stop_lead_time"
 
 # Default values
 DEFAULT_SCAN_INTERVAL: Final = 30
+DEFAULT_STOP_LEAD_TIME: Final = 0.8
 DEFAULT_NAME: Final = "Crestron"
 
 # Update interval
