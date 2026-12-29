@@ -125,18 +125,20 @@ class CrestronShade(CoordinatorEntity, CoverEntity):
         self._attr_unique_id = f"crestron_shade_{shade_id}"
         self._attr_name = shade_data.get("name", f"Shade {shade_id}")
 
-        # Set up device info with the correct hub identifier
+        # Link the shade to the hub
+        if "via_device_id" in DeviceInfo.__annotations__:
+            via = {"via_device_id": hub_device.id}
+        else:
+            # Home Assistant versions that do not know via_device_id yet
+            via = {"via_device": next(iter(hub_device.identifiers))}
+
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"crestron_shade_{shade_id}")},
             manufacturer=MANUFACTURER,
             model="Crestron Shade",
             name=self._attr_name,
+            **via,
         )
-        if "via_device_id" in DeviceInfo.__annotations__:
-            self._attr_device_info["via_device_id"] = hub_device.id
-        else:
-            # Home Assistant versions that do not know via_device_id yet
-            self._attr_device_info["via_device"] = next(iter(hub_device.identifiers))
 
         # Update state
         self._update_attributes()
