@@ -49,6 +49,16 @@ The integration creates cover entities for each shade connected to your Crestron
 - Stop
 - Set position
 
+### How stop works
+
+The Crestron REST API has no stop command, so the integration sends the shade a new
+target position a little ahead of where it is. While a shade moves, the integration
+reads its position every second to know its direction and speed.
+
+If a shade still travels back after a stop, raise **Stop lead time** under
+**Settings** > **Devices & Services** > **Crestron** > **Configure**. If it runs on for
+too long before it stops, lower it. A change applies to the next stop, without a restart.
+
 ### Services
 
 The integration provides the following services:

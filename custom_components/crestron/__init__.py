@@ -228,6 +228,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         return True
 
+    except (ConfigEntryAuthFailed, ConfigEntryNotReady):
+        raise
     except Exception as err:
         _LOGGER.exception("Error setting up Crestron integration: %s", err)
         raise ConfigEntryNotReady(f"Error setting up Crestron integration: {err}") from err

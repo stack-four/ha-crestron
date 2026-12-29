@@ -150,22 +150,13 @@ class CrestronShade(CoordinatorEntity, CoverEntity):
         position = self._shade_data.get("position", 0)
 
         # Convert percentage position to HA's scale (0-100)
-        self._attr_current_position = position
+        self._attr_current_cover_position = position
 
         # Determine if the shade is open, closed, or in between
         self._attr_is_closed = position == 0
-        self._attr_is_opening = False
-        self._attr_is_closing = False
-
-    @property
-    def state(self) -> str:
-        """Return the state of the cover."""
-        if self._attr_is_closed:
-            return "closed"
-        elif self._attr_current_position == 100:
-            return "open"
-        else:
-            return "partially_open"
+        direction = self.coordinator.direction(self._shade_id)
+        self._attr_is_opening = direction > 0
+        self._attr_is_closing = direction < 0
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""

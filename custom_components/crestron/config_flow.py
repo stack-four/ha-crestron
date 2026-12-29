@@ -14,7 +14,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 import homeassistant.helpers.config_validation as cv
 
-from .const import CONF_AUTH_TOKEN, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_AUTH_TOKEN,
+    CONF_SCAN_INTERVAL,
+    CONF_STOP_LEAD_TIME,
+    DEFAULT_SCAN_INTERVAL,
+    DEFAULT_STOP_LEAD_TIME,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -224,6 +231,12 @@ class CrestronOptionsFlow(OptionsFlow):
                     CONF_SCAN_INTERVAL,
                     default=self.entry_options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
                 ): int,
+                vol.Optional(
+                    CONF_STOP_LEAD_TIME,
+                    default=self.entry_options.get(
+                        CONF_STOP_LEAD_TIME, DEFAULT_STOP_LEAD_TIME
+                    ),
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=5)),
             }
         )
 

@@ -111,6 +111,7 @@ class CrestronAPI:
         self._auth_key = None
         self._base_url = f"http://{host}/cws/api"
         self.shades: Dict[int, Dict[str, Any]] = {}
+        self._last_command: Dict[int, int] = {}
         self._is_connected = False
         self._connection_lock = asyncio.Lock()
         self._login_lock = asyncio.Lock()
@@ -158,58 +159,61 @@ class CrestronAPI:
                         _LOGGER.error(
                             "Failed to log in: HTTP %s - %s", response.status, error_text
                         )
-                        raise ApiAuthError(f"Login failed: HTTP {response.status}")
+                        if response.status in (401, 403):
+                            raise ApiAuthError(f"Login failed: HTTP {response.status}")
+                        # The processor answers with other errors while it restarts.
+                        # Reporting those as an auth error would stop all updates
+                        # until the user signs in again.
+                        raise ApiConnectionError(
+                            f"Login failed: HTTP {response.status}"
+                        )
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 _LOGGER.error("Connection error during login: %s", err)
                 raise ApiConnectionError(f"Connection error during login: {err}") from err
 
-    async def _execute_with_retry(self, func):
-        """Execute a function with retry for auth errors."""
+    async def _execute_with_retry(self, func, max_retries: int = MAX_RETRIES):
+        """Execute a function, retrying connection errors and expired sessions.
+
+        An expired session is always retried once, whatever max_retries says.
+        """
         _LOGGER.debug("Executing API request with retry capability")
         retries = 0
+        logged_in_again = False
 
-        while retries <= MAX_RETRIES:
+        while retries <= max_retries:
             try:
-                if retries > 0:
-                    _LOGGER.debug("Retry attempt %s of %s", retries, MAX_RETRIES)
-                    # Add delay between retries (except for the first attempt)
-                    await asyncio.sleep(RETRY_DELAY)
-
                 return await func()
 
-            except ApiAuthError as err:
-                _LOGGER.info("Auth error, attempting to re-login (retry %s of %s)",
-                             retries, MAX_RETRIES)
-                retries += 1
-
-                try:
-                    await self.login()
-                    _LOGGER.info("Re-login successful, retrying operation")
-                except ApiAuthError as login_err:
-                    _LOGGER.error("Re-login failed: %s", login_err)
-                    # No point retrying if we can't log in
+            except ApiAuthError:
+                if logged_in_again:
+                    # A new session was rejected too, so this is not an expired one
                     raise
-                except Exception as login_err:
-                    _LOGGER.error("Error during re-login: %s", login_err)
-                    raise ApiAuthError("Failed to re-login") from login_err
+                logged_in_again = True
+                _LOGGER.info("Session expired, logging in again")
+                # Retry at once: the processor is reachable, only the key was old.
+                # Errors from login already say if it was the token or the connection.
+                await self.login()
+                continue
 
             except (aiohttp.ClientConnectionError, aiohttp.ServerDisconnectedError) as err:
                 _LOGGER.warning(
-                    "Connection error (retry %s of %s): %s", retries, MAX_RETRIES, err
+                    "Connection error (retry %s of %s): %s", retries, max_retries, err
                 )
                 retries += 1
-                if retries > MAX_RETRIES:
+                if retries > max_retries:
                     _LOGGER.error("Max retries reached for connection error")
-                    raise ApiConnectionError(f"Connection error after {MAX_RETRIES} retries: {err}") from err
+                    raise ApiConnectionError(f"Connection error after {max_retries} retries: {err}") from err
 
             except asyncio.TimeoutError as err:
                 _LOGGER.warning(
-                    "Timeout error (retry %s of %s): %s", retries, MAX_RETRIES, err
+                    "Timeout error (retry %s of %s): %s", retries, max_retries, err
                 )
                 retries += 1
-                if retries > MAX_RETRIES:
+                if retries > max_retries:
                     _LOGGER.error("Max retries reached for timeout error")
-                    raise ApiTimeoutError(f"Timeout after {MAX_RETRIES} retries") from err
+                    raise ApiTimeoutError(f"Timeout after {max_retries} retries") from err
+
+            await asyncio.sleep(RETRY_DELAY)
 
         _LOGGER.error("Exceeded maximum retries")
         raise ApiError("Exceeded maximum retries")
@@ -256,14 +260,13 @@ class CrestronAPI:
 
     async def get_devices(self) -> List[Dict[str, Any]]:
         """Get all devices."""
-        auth_key = await self._ensure_logged_in()  # Get valid auth key
 
         # Keep the existing retry logic with 401 handling
         async def _get_devices():
             try:
                 response = await self._session.get(
                     f"{self._base_url}/devices",
-                    headers={API_AUTH_KEY_HEADER: auth_key},
+                    headers={API_AUTH_KEY_HEADER: await self._ensure_logged_in()},
                     raise_for_status=True,
                     timeout=30,
                 )
@@ -280,6 +283,8 @@ class CrestronAPI:
                 raise ApiConnectionError(f"Connection error getting devices: {err}") from err
             except asyncio.TimeoutError as err:
                 raise ApiTimeoutError(f"Timeout getting devices: {err}") from err
+            except ApiError:
+                raise
             except (ValueError, Exception) as err:
                 raise ApiError(f"Error getting devices: {err}") from err
 
@@ -287,12 +292,11 @@ class CrestronAPI:
 
     async def get_device(self, device_id: int) -> Optional[Dict[str, Any]]:
         """Get a device by ID."""
-        await self._ensure_logged_in()  # Ensure logged in before getting a device
         async def _get_device():
             try:
                 response = await self._session.get(
                     f"{self._base_url}/devices/{device_id}",
-                    headers={API_AUTH_KEY_HEADER: self._auth_key},
+                    headers={API_AUTH_KEY_HEADER: await self._ensure_logged_in()},
                     raise_for_status=True,
                     timeout=30,
                 )
@@ -312,13 +316,7 @@ class CrestronAPI:
 
     async def get_shades(self) -> List[ShadeState]:
         """Get all shades."""
-        auth_key = await self._ensure_logged_in()  # Get valid auth key
         _LOGGER.debug("Fetching all shades")
-
-        # Ensure auth_key is not None before proceeding
-        if not auth_key:
-            _LOGGER.error("Unable to get valid auth key for shades request")
-            raise ApiAuthError("No valid authentication key available")
 
         async def _get_shades():
             try:
@@ -326,7 +324,7 @@ class CrestronAPI:
                 _LOGGER.debug("Making request to %s/shades", self._base_url)
                 async with self._session.get(
                     f"{self._base_url}/shades",
-                    headers={API_AUTH_KEY_HEADER: auth_key},
+                    headers={API_AUTH_KEY_HEADER: await self._ensure_logged_in()},
                     timeout=timeout,
                 ) as response:
                     if response.status == 200:
@@ -346,13 +344,14 @@ class CrestronAPI:
                                 except (KeyError, ValueError) as err:
                                     _LOGGER.warning("Error parsing shade data: %s", err)
 
-                            _LOGGER.info("Successfully retrieved %s shades", len(shades))
+                            _LOGGER.debug("Successfully retrieved %s shades", len(shades))
                             return shades
                         else:
                             _LOGGER.error("Unexpected response format: %s", response_json)
                             return []
                     elif response.status == 401:
-                        _LOGGER.warning("Authentication error getting shades")
+                        _LOGGER.debug("Authentication error getting shades")
+                        self._auth_key = None
                         raise ApiAuthError("Invalid auth key")
                     else:
                         error_text = await response.text()
@@ -362,6 +361,9 @@ class CrestronAPI:
                         )
                         raise ApiError(f"Error getting shades: {response.status}")
 
+            except ApiError:
+                # Already the right type. An auth error must reach the retry logic.
+                raise
             except aiohttp.ClientResponseError as err:
                 _LOGGER.error("Response error getting shades: %s", err)
                 if err.status == 401:
@@ -382,7 +384,7 @@ class CrestronAPI:
             try:
                 response = await self._session.get(
                     f"{self._base_url}/shades/{shade_id}",
-                    headers={API_AUTH_KEY_HEADER: self._auth_key},
+                    headers={API_AUTH_KEY_HEADER: await self._ensure_logged_in()},
                     raise_for_status=True,
                     timeout=30,  # Add explicit timeout
                 )
@@ -402,6 +404,8 @@ class CrestronAPI:
                 raise ApiConnectionError(f"Connection error getting shade {shade_id}: {err}") from err
             except asyncio.TimeoutError as err:
                 raise ApiTimeoutError(f"Timeout getting shade {shade_id}: {err}") from err
+            except ApiError:
+                raise
             except (ValueError, Exception) as err:
                 raise ApiError(f"Error getting shade {shade_id}: {err}") from err
 
@@ -409,14 +413,13 @@ class CrestronAPI:
 
     async def set_shades_state(self, shades: List[ShadeState]) -> bool:
         """Set shades state."""
-        auth_key = await self._ensure_logged_in()  # Get valid auth key
 
         async def _set_shades_state():
             try:
                 response = await self._session.post(
                     f"{self._base_url}/shades/setstate",
                     headers={
-                        API_AUTH_KEY_HEADER: auth_key,
+                        API_AUTH_KEY_HEADER: await self._ensure_logged_in(),
                         "Content-Type": "application/json",
                     },
                     json={"shades": [shade.to_dict() for shade in shades]},
@@ -434,22 +437,33 @@ class CrestronAPI:
 
         return await self._execute_with_retry(_set_shades_state)
 
-    async def set_position(self, shade_id: int, position: int) -> bool:
+    async def set_position(
+        self,
+        shade_id: int,
+        position: int,
+        *,
+        timeout: float = 30,
+        max_retries: int = MAX_RETRIES,
+    ) -> bool:
         """Set shade position."""
-        auth_key = await self._ensure_logged_in()  # Get valid auth key
+        # A retry must not undo a newer command, such as a stop sent after an open
+        command = self._last_command[shade_id] = self._last_command.get(shade_id, 0) + 1
         _LOGGER.debug("Setting shade %s position to %s", shade_id, position)
 
         async def _set_shades_position():
+            if self._last_command[shade_id] != command:
+                _LOGGER.debug("Dropping a replaced command for shade %s", shade_id)
+                return True
             try:
                 response = await self._session.post(
                     f"{self._base_url}/shades/setstate",
                     headers={
-                        API_AUTH_KEY_HEADER: auth_key,
+                        API_AUTH_KEY_HEADER: await self._ensure_logged_in(),
                         "Content-Type": "application/json",
                     },
                     json={"shades": [{"id": shade_id, "position": position}]},
                     raise_for_status=True,
-                    timeout=30,
+                    timeout=aiohttp.ClientTimeout(total=timeout),
                 )
                 data = await response.json()
                 return data.get("status") == "success"
@@ -460,7 +474,7 @@ class CrestronAPI:
                     raise ApiAuthError("Invalid auth key") from err
                 raise ApiError(f"Error setting shade position: {err}") from err
 
-        return await self._execute_with_retry(_set_shades_position)
+        return await self._execute_with_retry(_set_shades_position, max_retries)
 
     async def open_shade(self, shade_id: int) -> bool:
         """Open a shade."""
@@ -477,47 +491,6 @@ class CrestronAPI:
         except Exception as err:
             _LOGGER.error("Error closing shade %s: %s", shade_id, err)
             raise
-
-    async def stop_shade(self, shade_id: int) -> bool:
-        """Stop a shade by setting it to its current position."""
-        _LOGGER.debug("Stopping shade %s by setting to current position", shade_id)
-
-        try:
-            # Step 1: Fetch all shades to get the current position
-            all_shades = await self.get_shades()
-            if not all_shades:
-                _LOGGER.error("Failed to get shades for stopping shade %s", shade_id)
-                return False
-
-            # Find the specific shade we want to stop
-            target_shade = None
-            for shade in all_shades:
-                if shade.id == shade_id:
-                    target_shade = shade
-                    break
-
-            if not target_shade:
-                _LOGGER.error("Shade %s not found in the list of shades", shade_id)
-                return False
-
-            # Get the current position
-            current_position = target_shade.position
-            _LOGGER.debug("Current position of shade %s is %s", shade_id, current_position)
-
-            # Step 2: Set the position to the current position to stop the shade
-            result = await self.set_position(shade_id, current_position)
-
-            if result:
-                _LOGGER.info("Successfully stopped shade %s at position %s",
-                            shade_id, current_position)
-            else:
-                _LOGGER.error("Failed to stop shade %s", shade_id)
-
-            return result
-
-        except Exception as err:
-            _LOGGER.error("Error stopping shade %s: %s", shade_id, err)
-            return False
 
     def has_shade(self, shade_id: int) -> bool:
         """Check if a shade exists."""

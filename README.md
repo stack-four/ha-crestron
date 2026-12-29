@@ -35,6 +35,13 @@ After installation, the integration adds entities for each Crestron shade to Hom
 
 This integration follows the Home Assistant development standards and meets the requirements for a platinum-level integration.
 
+To run the tests, which use a simulated Crestron processor:
+
+```bash
+pip install -r requirements_test.txt
+pytest -n auto
+```
+
 To contribute:
 1. Fork the repository
 2. Create your feature branch
