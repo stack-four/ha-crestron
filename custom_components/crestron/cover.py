@@ -53,7 +53,9 @@ async def async_setup_entry(
 
     # Check for existing shades and look for what hub identifier they're using
     existing_hub_id = None
-    for device in device_registry.devices.values():
+    for device in dr.async_entries_for_config_entry(
+        device_registry, entry.entry_id
+    ):
         # Check if this is one of our shades
         if any(identifier[0] == DOMAIN and identifier[1].startswith("crestron_shade_")
                for identifier in device.identifiers):
@@ -88,7 +90,7 @@ async def async_setup_entry(
                 coordinator,
                 shade_id,
                 shade_data,
-                existing_hub_id  # Using the existing ID format
+                hub_device,
             )
         )
 
@@ -110,7 +112,7 @@ class CrestronShade(CoordinatorEntity, CoverEntity):
         coordinator: CrestronCoordinator,
         shade_id: int,
         shade_data: dict[str, Any],
-        hub_device_id: str,
+        hub_device: dr.DeviceEntry,
     ) -> None:
         """Initialize the shade."""
         super().__init__(coordinator)
@@ -118,7 +120,6 @@ class CrestronShade(CoordinatorEntity, CoverEntity):
         # Store shade details
         self._shade_id = shade_id
         self._shade_data = shade_data
-        self._hub_device_id = hub_device_id
 
         # Set entity attributes
         self._attr_unique_id = f"crestron_shade_{shade_id}"
@@ -130,8 +131,12 @@ class CrestronShade(CoordinatorEntity, CoverEntity):
             manufacturer=MANUFACTURER,
             model="Crestron Shade",
             name=self._attr_name,
-            via_device=(DOMAIN, self._hub_device_id),
         )
+        if "via_device_id" in DeviceInfo.__annotations__:
+            self._attr_device_info["via_device_id"] = hub_device.id
+        else:
+            # Home Assistant versions that do not know via_device_id yet
+            self._attr_device_info["via_device"] = next(iter(hub_device.identifiers))
 
         # Update state
         self._update_attributes()

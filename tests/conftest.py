@@ -23,6 +23,7 @@ class SimulatedProcessor:
         self.targets = {1: 0.0, 2: 65535.0}
         self.history: dict[int, list[float]] = {1: [], 2: []}
         self.commands: list[tuple[int, int]] = []
+        self.timers: list[asyncio.TimerHandle] = []
         self.key = 0
         self.logins = 0
         self.login_status = 200
@@ -86,12 +87,13 @@ class SimulatedProcessor:
             return web.Response()
         for shade in (await request.json())["shades"]:
             self.commands.append((shade["id"], shade["position"]))
-            asyncio.get_running_loop().call_later(
+            timer = asyncio.get_running_loop().call_later(
                 self.command_delay,
                 self.targets.__setitem__,
                 shade["id"],
                 shade["position"],
             )
+            self.timers.append(timer)
         return web.json_response({"status": "success"})
 
 
@@ -122,6 +124,8 @@ async def processor(hass, socket_enabled):
     task = asyncio.create_task(simulated.run())
     yield simulated
     task.cancel()
+    for timer in simulated.timers:
+        timer.cancel()
     await server.close()
 
 

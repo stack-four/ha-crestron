@@ -182,7 +182,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         # Check for existing hub device with our format
         existing_hub_id = None
-        for device in device_registry.devices.values():
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
             if any(identifier[0] == DOMAIN and
                    (identifier[1] == hub_id or
                     identifier[1].startswith(f"crestron_{host}"))

@@ -7,8 +7,6 @@ import logging
 import time
 from typing import Any, Awaitable, Dict
 
-import async_timeout
-
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -90,7 +88,7 @@ class CrestronCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
     async def _async_update_data(self) -> Dict[str, Any]:
         """Fetch data from API endpoint."""
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 # First try to ping to check connectivity
                 if not await self.api.ping():
                     raise ApiConnectionError("Failed to ping API")
